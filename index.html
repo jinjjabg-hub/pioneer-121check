@@ -357,7 +357,8 @@ function renderSched(){
   MINE={}; BKR={}; all.forEach(x=>{ if(x.owner===me) MINE[x.date+"|"+x.time]=x; if(x.status==="booked"&&x.booker===me) BKR[x.date+"|"+x.time]=x; });
   const booked=all.filter(x=>x.status==="booked"&&(x.owner===me||x.booker===me)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
   const myOpen=all.filter(x=>x.status==="open"&&x.owner===me).length;
-  const others=all.filter(x=>x.status==="open"&&x.owner!==me&&!isPast(x.date,x.time)).filter(x=>SC.fMode==="전체"||x.mode===SC.fMode||x.mode==="둘 다");
+  const busy=new Set(); all.forEach(x=>{ if(x.status==="booked"){ busy.add(x.date+"|"+x.time+"|"+x.owner); busy.add(x.date+"|"+x.time+"|"+x.booker); } });   // 그 시간에 이미 다른 확정이 있는 사람
+  const others=all.filter(x=>x.status==="open"&&x.owner!==me&&!isPast(x.date,x.time)&&!busy.has(x.date+"|"+x.time+"|"+x.owner)).filter(x=>SC.fMode==="전체"||x.mode===SC.fMode||x.mode==="둘 다");
   const taken=all.filter(x=>x.status==="booked"&&x.owner!==me&&x.booker!==me&&!isPast(x.date,x.time));
   const ds=weekDates(), rng=`${fmtD(ds[0])} ~ ${fmtD(ds[6])}`;
   const bk=x=>{ const other=x.owner===me?x.booker:x.owner, o=byN[other];
@@ -501,6 +502,9 @@ const poke=()=>{ try{ window.SCHED_RENDER&&window.SCHED_RENDER(); }catch(e){} };
     // 같은 칸을 두 사람이 동시에 눌러도 한 사람만 확정된다 (트랜잭션 + 보안 규칙 이중 방어)
     FB.book=(id,who)=>F.runTransaction(db,async tx=>{ const s=await tx.get(ref(id)); if(!s.exists()) throw new Error("이 일정은 이미 사라졌어요."); const d=s.data();
       if(d.status!=="open") throw new Error("방금 다른 분이 먼저 신청했어요. 다른 시간을 골라 주세요."); if(d.owner===who) throw new Error("내가 연 시간은 신청할 수 없어요.");
+      // 내가 같은 시간에 열어 둔 칸이 있으면 같은 트랜잭션에서 거둔다 → 그 시간에 다른 사람이 나를 신청할 수 없다
+      const mid=d.date+"_"+d.time+"_"+who, ms=await tx.get(ref(mid));
+      if(ms.exists()){ if(ms.data().status!=="open") throw new Error("같은 시간에 이미 확정된 일정이 있어요."); tx.delete(ref(mid)); }
       tx.update(ref(id),{status:"booked",booker:who}); });
     FB.cancel=(id,who)=>F.runTransaction(db,async tx=>{ const s=await tx.get(ref(id)); if(!s.exists()) throw new Error("이 일정은 이미 사라졌어요."); const d=s.data();
       if(d.status!=="booked"||(d.booker!==who&&d.owner!==who)) throw new Error("취소할 수 없는 일정이에요."); tx.update(ref(id),{status:"open",booker:null}); });
